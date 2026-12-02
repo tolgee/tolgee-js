@@ -61,13 +61,13 @@ jobs:
       - name: Update version locally (release)
         if: ${{ github.event_name != 'push' && steps.version.outputs.VERSION != '' }}
         run: |
-          lerna version ${{ steps.version.outputs.VERSION }} --yes --exact --force-publish \
+          pnpm exec lerna version ${{ steps.version.outputs.VERSION }} --yes --exact --force-publish \
             --no-push --no-git-tag-version
 
       - name: Update version locally (prerelease)
         if: ${{ github.event_name == 'push' }}
         run: |
-          lerna version prerelease --yes --conventional-prerelease --preid prerelease.$(git rev-parse --short HEAD) \
+          pnpm exec lerna version prerelease --yes --conventional-prerelease --preid prerelease.$(git rev-parse --short HEAD) \
             --force-publish --no-push --no-git-tag-version --exact
 
       - name: Build all packages
@@ -78,7 +78,7 @@ jobs:
         if: ${{ github.event_name != 'push' && steps.version.outputs.VERSION != '' }}
         run: |
           git stash
-          lerna version ${{ steps.version.outputs.VERSION }} --yes --exact --force-publish \
+          pnpm exec lerna version ${{ steps.version.outputs.VERSION }} --yes --exact --force-publish \
             --create-release github
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -88,18 +88,18 @@ jobs:
         run: |
           git stash
           git push --follow-tags -u origin $(git rev-parse --abbrev-ref HEAD)
-          lerna version prerelease --yes --conventional-prerelease --preid prerelease.$(git rev-parse --short HEAD) \
+          pnpm exec lerna version prerelease --yes --conventional-prerelease --preid prerelease.$(git rev-parse --short HEAD) \
             --force-publish --exact --create-release github
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish (release)
         if: ${{ github.event_name != 'push' && steps.version.outputs.VERSION != '' }}
-        run: lerna publish from-package --yes
+        run: pnpm exec lerna publish from-package --yes
 
       - name: Publish (prerelease)
         if: ${{ github.event_name == 'push' }}
-        run: lerna publish from-package --yes --dist-tag prerelease
+        run: pnpm exec lerna publish from-package --yes --dist-tag prerelease
 
       - uses: actions/upload-artifact@v4
         if: always()
