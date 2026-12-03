@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [7.4.0](https://github.com/tolgee/tolgee-js/compare/v7.3.1...v7.4.0) (2026-12-03)
+
+
+### Features
+
+* load in-context tools from sdk.tolgee.io ([#3551](https://github.com/tolgee/tolgee-js/issues/3551)) ([c75ed23](https://github.com/tolgee/tolgee-js/commit/c75ed231a13c5678e5af078c6c806b6d4655154f)), closes [tolgee/chrome-plugin#24](https://github.com/tolgee/chrome-plugin/issues/24) [tolgee/chrome-plugin#24](https://github.com/tolgee/chrome-plugin/issues/24)
+
+
+
+
+
 ## [7.3.1](https://github.com/tolgee/tolgee-js/compare/v7.3.0...v7.3.1) (2026-11-11)
 
 
