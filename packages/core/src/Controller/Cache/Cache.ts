@@ -68,15 +68,26 @@ export function Cache(
       throw error;
     }
 
+    const staticDataValue = staticData[encodeCacheKey(keyObject)];
+    const hasStaticFallback = staticDataValue !== undefined;
+
     const dataFromBackend = backendGetRecord(keyObject);
     if (isPromise(dataFromBackend)) {
-      const result = await dataFromBackend.catch(handleError);
+      const result = await dataFromBackend.catch((e) => {
+        if (hasStaticFallback) {
+          const error = new RecordFetchError(keyObject, e);
+          events.onError.emit(error);
+          // eslint-disable-next-line no-console
+          console.error(error);
+          return undefined;
+        }
+        return handleError(e);
+      });
       if (result !== undefined) {
         return result;
       }
     }
 
-    const staticDataValue = staticData[encodeCacheKey(keyObject)];
     if (typeof staticDataValue === 'function') {
       try {
         return await staticDataValue();
