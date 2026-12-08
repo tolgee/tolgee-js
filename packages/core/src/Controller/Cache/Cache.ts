@@ -325,9 +325,15 @@ export function Cache(
                 newRequest.settled = true;
                 if (clearRequest(cacheKey, newRequest)) {
                   try {
-                    fetchingObserver.notify();
-                  } finally {
-                    loadingObserver.notify();
+                    try {
+                      fetchingObserver.notify();
+                    } finally {
+                      loadingObserver.notify();
+                    }
+                  } catch (error) {
+                    // No load waits for this request now, so log the error here.
+                    // eslint-disable-next-line no-console
+                    console.error(error);
                   }
                 }
               });

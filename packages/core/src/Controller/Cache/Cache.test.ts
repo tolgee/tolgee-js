@@ -437,6 +437,28 @@ describe('cache', () => {
       );
     }
   );
+  it('logs a listener error thrown when an orphaned request settles', async () => {
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    const pending = deferred();
+    mockedBackendGetRecord
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new Error('temporary failure'));
+    const batch = cache.loadRecords([{ language: 'en' }, { language: 'de' }], {
+      noDev: true,
+    });
+    await expect(batch).rejects.toThrow('Failed to fetch record');
+    const listenerError = new Error('late listener failure');
+    onFetchingChange.mockImplementation((value) => {
+      if (!value) throw listenerError;
+    });
+    pending.resolve({ greeting: 'Discarded' });
+    await new Promise((done) => setTimeout(done, 0));
+    expect(cache.isFetching()).toBe(false);
+    expect(consoleError).toHaveBeenLastCalledWith(listenerError);
+  });
+
   it('releases every acquired request without waiting for a pending sibling after a start listener throws', async () => {
     const en = deferred();
     const de = deferred();
