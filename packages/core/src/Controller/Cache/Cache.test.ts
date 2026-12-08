@@ -240,6 +240,20 @@ describe('cache', () => {
     ]);
   });
 
+  it('handles a static data loader that throws synchronously', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockedBackendGetRecord.mockReturnValue(undefined);
+    cache.addStaticData({
+      en: () => {
+        throw new Error('sync failure');
+      },
+    });
+    await expect(
+      cache.loadRecords([{ language: 'en' }], { noDev: true })
+    ).rejects.toThrow('Failed to fetch record');
+    expect(cache.isFetching()).toBe(false);
+  });
+
   it('keeps a failed batch atomic while its other request is still pending', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
     const pending = deferred();

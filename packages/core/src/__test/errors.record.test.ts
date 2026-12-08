@@ -153,6 +153,27 @@ describe('translation records', () => {
     ]);
   });
 
+  it('starts a new fetch when an error listener retries', async () => {
+    const loader = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('temporary failure'))
+      .mockResolvedValue({ greeting: 'Hallo' });
+    const tolgee = TolgeeCore().init({
+      language: 'en',
+      staticData: { en: { greeting: 'Hello' }, de: loader },
+    });
+    await tolgee.run();
+    let retry: Promise<void> | undefined;
+    tolgee.on('error', () => {
+      retry ??= tolgee.changeLanguage('de');
+    });
+    await expect(tolgee.changeLanguage('de')).rejects.toThrow(RecordFetchError);
+    await retry;
+    expect(loader).toBeCalledTimes(2);
+    expect(tolgee.t('greeting')).toBe('Hallo');
+    expect(tolgee.isFetching()).toBe(false);
+  });
+
   it('finishes loading after a failed initial load and can restart', async () => {
     const loader = jest
       .fn()

@@ -21,6 +21,7 @@ type CacheAsyncRequest = {
   promise: Promise<TreeTranslationsData | undefined>;
   users: number;
   settled: boolean;
+  failed: boolean;
 };
 
 type CacheAsyncRequests = Map<string, CacheAsyncRequest>;
@@ -62,8 +63,13 @@ export function Cache(
   /**
    * Fetches production data
    */
-  async function fetchProd(keyObject: CacheDescriptorInternal) {
+  async function fetchProd(
+    keyObject: CacheDescriptorInternal,
+    onFail: () => void
+  ) {
     function handleError(e: any) {
+      // Mark the request first, so error listeners can start a new fetch.
+      onFail();
       const error = new RecordFetchError(keyObject, e);
       events.onError.emit(error);
       // eslint-disable-next-line no-console
@@ -91,7 +97,11 @@ export function Cache(
     }
   }
 
-  async function fetchData(keyObject: CacheDescriptorInternal, isDev: boolean) {
+  async function fetchData(
+    keyObject: CacheDescriptorInternal,
+    isDev: boolean,
+    onFail: () => void
+  ) {
     let result = undefined as TreeTranslationsData | undefined;
 
     if (isDev) {
@@ -106,7 +116,7 @@ export function Cache(
     }
 
     if (!result) {
-      result = await fetchProd(keyObject);
+      result = await fetchProd(keyObject, onFail);
     }
 
     return result;
@@ -302,14 +312,16 @@ export function Cache(
             }
 
             let request = asyncRequests.get(cacheKey);
-            if (!request) {
+            if (!request || request.failed) {
               const newRequest = {
-                promise: fetchData(keyObject, !options?.noDev),
                 users: 0,
                 settled: false,
-              };
+                failed: false,
+              } as CacheAsyncRequest;
               // Keep deferred cleanup in the promise observed by every batch.
-              newRequest.promise = newRequest.promise.finally(() => {
+              newRequest.promise = fetchData(keyObject, !options?.noDev, () => {
+                newRequest.failed = true;
+              }).finally(() => {
                 newRequest.settled = true;
                 if (clearRequest(cacheKey, newRequest)) {
                   try {
