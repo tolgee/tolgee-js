@@ -26,6 +26,12 @@ type CacheAsyncRequest = {
 
 type CacheAsyncRequests = Map<string, CacheAsyncRequest>;
 
+type PendingRecord = CacheDescriptorInternal & {
+  cacheKey: string;
+  request?: CacheAsyncRequest;
+  data?: TranslationsFlat;
+};
+
 type CacheRecord = {
   version: number;
   data: TranslationsFlat;
@@ -63,23 +69,14 @@ export function Cache(
   /**
    * Fetches production data
    */
-  async function fetchProd(
-    keyObject: CacheDescriptorInternal,
-    onFail: () => void
-  ) {
-    function handleError(e: any) {
-      // Mark the request first, so error listeners can start a new fetch.
-      onFail();
-      const error = new RecordFetchError(keyObject, e);
-      events.onError.emit(error);
-      // eslint-disable-next-line no-console
-      console.error(error);
-      throw error;
+  async function fetchProd(keyObject: CacheDescriptorInternal) {
+    function throwRecordFetchError(e: any): never {
+      throw new RecordFetchError(keyObject, e);
     }
 
     const dataFromBackend = backendGetRecord(keyObject);
     if (isPromise(dataFromBackend)) {
-      const result = await dataFromBackend.catch(handleError);
+      const result = await dataFromBackend.catch(throwRecordFetchError);
       if (result !== undefined) {
         return result;
       }
@@ -90,18 +87,14 @@ export function Cache(
       try {
         return await staticDataValue();
       } catch (e) {
-        handleError(e);
+        throwRecordFetchError(e);
       }
     } else {
       return staticDataValue;
     }
   }
 
-  async function fetchData(
-    keyObject: CacheDescriptorInternal,
-    isDev: boolean,
-    onFail: () => void
-  ) {
+  async function fetchData(keyObject: CacheDescriptorInternal, isDev: boolean) {
     let result = undefined as TreeTranslationsData | undefined;
 
     if (isDev) {
@@ -116,21 +109,77 @@ export function Cache(
     }
 
     if (!result) {
-      result = await fetchProd(keyObject, onFail);
+      result = await fetchProd(keyObject);
     }
 
     return result;
   }
 
-  function clearRequest(cacheKey: string, request: CacheAsyncRequest) {
+  function notifyObservers() {
+    try {
+      fetchingObserver.notify();
+    } finally {
+      loadingObserver.notify();
+    }
+  }
+
+  function isCurrentRequest(cacheKey: string, request: CacheAsyncRequest) {
+    return asyncRequests.get(cacheKey) === request;
+  }
+
+  function deleteRequestIfIdle(cacheKey: string, request: CacheAsyncRequest) {
     if (
       request.settled &&
       !request.users &&
-      asyncRequests.get(cacheKey) === request
+      isCurrentRequest(cacheKey, request)
     ) {
       return asyncRequests.delete(cacheKey);
     }
     return false;
+  }
+
+  function startRequest(
+    keyObject: CacheDescriptorInternal,
+    cacheKey: string,
+    isDev: boolean
+  ) {
+    const request = {
+      users: 0,
+      settled: false,
+      failed: false,
+    } as CacheAsyncRequest;
+    request.promise = fetchData(keyObject, isDev)
+      .catch((error) => {
+        request.failed = true;
+        if (error instanceof RecordFetchError) {
+          events.onError.emit(error);
+          // eslint-disable-next-line no-console
+          console.error(error);
+        }
+        throw error;
+      })
+      .finally(() => {
+        request.settled = true;
+        if (deleteRequestIfIdle(cacheKey, request)) {
+          try {
+            notifyObservers();
+          } catch (error) {
+            // eslint-disable-next-line no-console
+            console.error(error);
+          }
+        }
+      });
+    asyncRequests.set(cacheKey, request);
+    return request;
+  }
+
+  function releaseRequests(records: PendingRecord[]) {
+    records.forEach(({ request, cacheKey }) => {
+      if (request) {
+        request.users -= 1;
+        deleteRequestIfIdle(cacheKey, request);
+      }
+    });
   }
 
   const self = Object.freeze({
@@ -282,120 +331,56 @@ export function Cache(
       descriptors: CacheDescriptor[],
       options?: LoadOptions
     ): Promise<CacheInternalRecord[]> {
-      type WithPromise = {
-        language: string;
-        namespace: string;
-        cacheKey: string;
-        request?: CacheAsyncRequest;
-        data?: TranslationsFlat;
-      };
-
-      const withPromises: WithPromise[] = [];
+      const records: PendingRecord[] = [];
       const promisesToWait: Promise<TreeTranslationsData | undefined>[] = [];
 
       try {
-        try {
-          descriptors.forEach((descriptor) => {
-            const keyObject = withDefaultNs(descriptor);
-            const cacheKey = encodeCacheKey(keyObject);
-            if (options?.useCache) {
-              const exists = self.exists(keyObject, true);
-
-              if (exists) {
-                withPromises.push({
-                  ...keyObject,
-                  cacheKey,
-                  data: self.getRecord(keyObject)!.data,
-                });
-                return;
-              }
-            }
-
-            let request = asyncRequests.get(cacheKey);
-            if (!request || request.failed) {
-              const newRequest = {
-                users: 0,
-                settled: false,
-                failed: false,
-              } as CacheAsyncRequest;
-              // Keep deferred cleanup in the promise observed by every batch.
-              newRequest.promise = fetchData(keyObject, !options?.noDev, () => {
-                newRequest.failed = true;
-              }).finally(() => {
-                newRequest.settled = true;
-                if (clearRequest(cacheKey, newRequest)) {
-                  try {
-                    try {
-                      fetchingObserver.notify();
-                    } finally {
-                      loadingObserver.notify();
-                    }
-                  } catch (error) {
-                    // No load waits for this request now, so log the error here.
-                    // eslint-disable-next-line no-console
-                    console.error(error);
-                  }
-                }
-              });
-              request = newRequest;
-              asyncRequests.set(cacheKey, request);
-            }
-            request.users += 1;
-
-            withPromises.push({ ...keyObject, request, cacheKey });
-            promisesToWait.push(request.promise);
-          });
-          try {
-            fetchingObserver.notify();
-          } finally {
-            loadingObserver.notify();
+        descriptors.forEach((descriptor) => {
+          const keyObject = withDefaultNs(descriptor);
+          const cacheKey = encodeCacheKey(keyObject);
+          if (options?.useCache && self.exists(keyObject, true)) {
+            records.push({
+              ...keyObject,
+              cacheKey,
+              data: self.getRecord(keyObject)!.data,
+            });
+            return;
           }
-        } catch (error) {
-          // Observe launched requests even when acquisition or notification fails.
-          promisesToWait.unshift(Promise.reject(error));
-        }
+
+          let request = asyncRequests.get(cacheKey);
+          if (!request || request.failed) {
+            request = startRequest(keyObject, cacheKey, !options?.noDev);
+          }
+          request.users += 1;
+          records.push({ ...keyObject, request, cacheKey });
+          promisesToWait.push(request.promise);
+        });
+        notifyObservers();
 
         const fetchedData = await Promise.all(promisesToWait);
 
-        withPromises.forEach((value) => {
-          if (value.request) {
-            value.data = flattenTranslations(fetchedData[0] ?? {});
-            fetchedData.shift();
-          }
-          // Only the current request may apply data after invalidation.
-          if (
-            value.request &&
-            asyncRequests.get(value.cacheKey) === value.request
-          ) {
-            asyncRequests.delete(value.cacheKey);
-            if (value.data) {
-              self.addRecord(value, value.data);
-            } else if (!self.getRecord(value)) {
-              // if no data exist, put empty object
-              // so we know we don't have to fetch again
-              self.addRecord(value, {});
+        records.forEach((record) => {
+          if (record.request) {
+            record.data = flattenTranslations(fetchedData.shift() ?? {});
+            if (isCurrentRequest(record.cacheKey, record.request)) {
+              asyncRequests.delete(record.cacheKey);
+              self.addRecord(record, record.data);
             }
           }
         });
 
-        return withPromises.map((val) => ({
-          language: val.language,
-          namespace: val.namespace,
-          data: val.data ?? {},
-          cacheKey: val.cacheKey,
+        return records.map((record) => ({
+          language: record.language,
+          namespace: record.namespace,
+          data: record.data ?? {},
+          cacheKey: record.cacheKey,
         }));
+      } catch (error) {
+        promisesToWait.forEach((promise) => promise.catch(() => {}));
+        throw error;
       } finally {
-        withPromises.forEach(({ request, cacheKey }) => {
-          if (request) {
-            request.users -= 1;
-            clearRequest(cacheKey, request);
-          }
-        });
-        try {
-          fetchingObserver.notify();
-        } finally {
-          loadingObserver.notify();
-        }
+        releaseRequests(records);
+        notifyObservers();
       }
     },
   });

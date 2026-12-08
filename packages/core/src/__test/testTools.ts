@@ -2,11 +2,16 @@ import { TolgeePlugin } from '../types';
 
 export const resolvablePromise = <T = any>() => {
   let resolve: (value: T) => void;
-  const promise = new Promise<T>((innerResolve) => {
+  let reject: (reason: Error) => void;
+  const promise = new Promise<T>((innerResolve, innerReject) => {
     resolve = innerResolve;
+    reject = innerReject;
   });
-  return [promise, resolve!] as const;
+  return [promise, resolve!, reject!] as const;
 };
+
+export const flushPromises = () =>
+  new Promise<void>((done) => setTimeout(done, 0));
 
 export const DevToolsPlugin =
   (suffix = ''): TolgeePlugin =>
