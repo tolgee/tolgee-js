@@ -129,4 +129,29 @@ describe('events', () => {
     expect(unsubscribeSecond).toBeCalledTimes(2);
     expect(second).toBeCalledTimes(1);
   });
+
+  it('logs a listener error and still calls the other listeners', async () => {
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    const tolgee = TolgeeCore().init({ language: 'en' });
+    const listenerError = new Error('listener failure');
+    const languageHandler = jest.fn();
+    const updateHandler = jest.fn();
+    tolgee.on('language', () => {
+      throw listenerError;
+    });
+    tolgee.on('language', languageHandler);
+    tolgee.on('update', () => {
+      throw listenerError;
+    });
+    tolgee.on('update', updateHandler);
+    await tolgee.changeLanguage('es');
+    expect(tolgee.getLanguage()).toBe('es');
+    expect(languageHandler).toBeCalledTimes(1);
+    expect(updateHandler).toBeCalledTimes(1);
+    expect(consoleError).toBeCalledTimes(2);
+    expect(consoleError).toBeCalledWith(listenerError);
+    consoleError.mockRestore();
+  });
 });

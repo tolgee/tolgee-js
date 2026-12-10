@@ -1,7 +1,6 @@
 /* eslint-disable no-console */
 import { TolgeeCore } from '../TolgeeCore';
 import { RecordFetchError, TolgeePlugin } from '../types';
-import { flushPromises, resolvablePromise } from './testTools';
 
 const failingBackend = (): TolgeePlugin => {
   return (tolgee, tools) => {
@@ -199,14 +198,11 @@ describe('translation records', () => {
     expect(initialLoaded).toBeCalledTimes(1);
   });
   it.each(['resolve', 'reject'] as const)(
-    'keeps fetching listener errors observable when a loader %s',
+    'logs a fetching listener error and still finishes a language change when the loader %s',
     async (settlement) => {
-      const observerError = new Error('observer settlement failure');
       const loader = jest.fn();
       if (settlement === 'reject') {
         loader.mockRejectedValueOnce(new Error('temporary failure'));
-      } else {
-        loader.mockResolvedValueOnce({ greeting: 'Hallo' });
       }
       loader.mockResolvedValue({ greeting: 'Hallo' });
       const tolgee = TolgeeCore().init({
@@ -214,109 +210,61 @@ describe('translation records', () => {
         staticData: { en: { greeting: 'Hello' }, de: loader },
       });
       await tolgee.run();
-      const listener = tolgee.on('fetching', ({ value }) => {
-        if (!value) {
-          throw observerError;
-        }
+      const listenerError = new Error('fetching listener failure');
+      const listener = tolgee.on('fetching', () => {
+        throw listenerError;
       });
-      await expect(tolgee.changeLanguage('de')).rejects.toBe(observerError);
-      await flushPromises();
-      listener.unsubscribe();
+      const change = tolgee.changeLanguage('de');
+      if (settlement === 'reject') {
+        await expect(change).rejects.toThrow(RecordFetchError);
+        expect(tolgee.getLanguage()).toBe('en');
+      } else {
+        await change;
+        expect(tolgee.getLanguage()).toBe('de');
+      }
+      expect(console.error).toBeCalledWith(listenerError);
       expect(tolgee.isFetching()).toBe(false);
-      await tolgee.changeLanguage('de');
-      expect(tolgee.t('greeting')).toBe('Hallo');
-    }
-  );
-  it.each(['resolve', 'reject'] as const)(
-    'releases a public request after a fetching start listener throws and the loader %s',
-    async (settlement) => {
-      const [pending, resolve, reject] = resolvablePromise<{
-        greeting: string;
-      }>();
-      const loader = jest
-        .fn()
-        .mockReturnValueOnce(pending)
-        .mockResolvedValue({ greeting: 'Hallo' });
-      const tolgee = TolgeeCore().init({
-        language: 'en',
-        staticData: { en: { greeting: 'Hello' }, de: loader },
-      });
-      await tolgee.run();
-      const observerError = new Error('start listener failure');
-      const listener = tolgee.on('fetching', ({ value }) => {
-        if (value) throw observerError;
-      });
-      await expect(tolgee.changeLanguage('de')).rejects.toBe(observerError);
       listener.unsubscribe();
-      expect(tolgee.getLanguage()).toBe('en');
-      expect(tolgee.isFetching()).toBe(true);
-      if (settlement === 'reject') reject(new Error('late backend failure'));
-      else resolve({ greeting: 'Discarded' });
-      await flushPromises();
-      expect(tolgee.isFetching()).toBe(false);
-      expect(tolgee.getRecord({ language: 'de' })).toBeUndefined();
       await tolgee.changeLanguage('de');
-      expect(loader).toBeCalledTimes(2);
       expect(tolgee.t('greeting')).toBe('Hallo');
     }
   );
 
   it.each(['resolve', 'reject'] as const)(
-    'notifies initial loading completion when a fetching listener throws after %s',
+    'logs a fetching listener error and still finishes the initial load when the loader %s',
     async (settlement) => {
-      const observerError = new Error('initial fetching listener failure');
       const loader = jest.fn();
-      if (settlement === 'reject')
+      if (settlement === 'reject') {
         loader.mockRejectedValue(new Error('backend failure'));
-      else loader.mockResolvedValue({ greeting: 'Hello' });
+      } else {
+        loader.mockResolvedValue({ greeting: 'Hello' });
+      }
       const tolgee = TolgeeCore().init({
         language: 'en',
         staticData: { en: loader },
       });
       const loading = jest.fn();
       const initialLoaded = jest.fn();
+      const listenerError = new Error('fetching listener failure');
       tolgee.on('loading', loading);
       tolgee.on('initialLoad', initialLoaded);
-      tolgee.on('fetching', ({ value }) => {
-        if (!value) throw observerError;
+      tolgee.on('fetching', () => {
+        throw listenerError;
       });
-      await expect(tolgee.run()).rejects.toBe(observerError);
+      if (settlement === 'reject') {
+        await expect(tolgee.run()).rejects.toThrow(RecordFetchError);
+        expect(initialLoaded).not.toBeCalled();
+      } else {
+        await tolgee.run();
+        expect(initialLoaded).toBeCalledTimes(1);
+      }
+      expect(console.error).toBeCalledWith(listenerError);
       expect(tolgee.isInitialLoading()).toBe(false);
-      expect(tolgee.isLoading()).toBe(false);
       expect(tolgee.isFetching()).toBe(false);
       expect(loading.mock.calls.map(([event]) => event.value)).toEqual([
         true,
         false,
       ]);
-      expect(initialLoaded).not.toBeCalled();
     }
   );
-  it('run rejects with the start listener error and leaves no unhandled rejection when the detector fails later', async () => {
-    const [pending, , reject] = resolvablePromise<string>();
-    const observerError = new Error('initial start listener failure');
-    const tolgee = TolgeeCore()
-      .use((app, tools) => {
-        tools.setLanguageDetector({ getLanguage: () => pending });
-        return app;
-      })
-      .init({ defaultLanguage: 'en', availableLanguages: ['en'] });
-    tolgee.on('fetching', ({ value }) => {
-      if (value) throw observerError;
-    });
-    const initialLoaded = jest.fn();
-    tolgee.on('initialLoad', initialLoaded);
-    const unhandled = jest.fn();
-    process.on('unhandledRejection', unhandled);
-    try {
-      await expect(tolgee.run()).rejects.toBe(observerError);
-      reject(new Error('late detector failure'));
-      await flushPromises();
-      expect(unhandled).not.toBeCalled();
-    } finally {
-      process.off('unhandledRejection', unhandled);
-    }
-    expect(tolgee.isInitialLoading()).toBe(false);
-    expect(tolgee.isFetching()).toBe(false);
-    expect(initialLoaded).not.toBeCalled();
-  });
 });

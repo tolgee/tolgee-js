@@ -23,9 +23,15 @@ export const EventEmitter = <Event extends ListenerEvent<string, any>>(
     emit(data: Event['value']) {
       if (isActive()) {
         // snapshot, so subscriptions changed by a handler don't affect this emit
-        Array.from(handlers).forEach((handler) =>
-          handler({ type: type, value: data } as Event)
-        );
+        Array.from(handlers).forEach((handler) => {
+          // one broken listener must not break Tolgee or the other listeners
+          try {
+            handler({ type: type, value: data } as Event);
+          } catch (error) {
+            // eslint-disable-next-line no-console
+            console.error(error);
+          }
+        });
       }
     },
   } as unknown as EventEmitterInstance<Event>;

@@ -116,11 +116,8 @@ export function Cache(
   }
 
   function notifyObservers() {
-    try {
-      fetchingObserver.notify();
-    } finally {
-      loadingObserver.notify();
-    }
+    fetchingObserver.notify();
+    loadingObserver.notify();
   }
 
   function isCurrentRequest(cacheKey: string, request: CacheAsyncRequest) {
@@ -161,12 +158,7 @@ export function Cache(
       .finally(() => {
         request.settled = true;
         if (deleteRequestIfIdle(cacheKey, request)) {
-          try {
-            notifyObservers();
-          } catch (error) {
-            // eslint-disable-next-line no-console
-            console.error(error);
-          }
+          notifyObservers();
         }
       });
     asyncRequests.set(cacheKey, request);
@@ -375,9 +367,6 @@ export function Cache(
           data: record.data ?? {},
           cacheKey: record.cacheKey,
         }));
-      } catch (error) {
-        promisesToWait.forEach((promise) => promise.catch(() => {}));
-        throw error;
       } finally {
         releaseRequests(records);
         notifyObservers();

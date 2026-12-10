@@ -183,11 +183,8 @@ export function Controller({ options }: StateServiceProps) {
   }
 
   function notifyObservers() {
-    try {
-      fetchingObserver.notify();
-    } finally {
-      loadingObserver.notify();
-    }
+    fetchingObserver.notify();
+    loadingObserver.notify();
   }
 
   function loadInitial() {
@@ -202,15 +199,9 @@ export function Controller({ options }: StateServiceProps) {
     });
 
     if (isPromise(data)) {
-      let loading: Promise<unknown> = Promise.resolve(data);
       state.setInitialLoading(true);
-      try {
-        notifyObservers();
-      } catch (error) {
-        loading.catch(() => {});
-        loading = Promise.reject(error);
-      }
-      return loading
+      notifyObservers();
+      return Promise.resolve(data)
         .finally(() => {
           state.setInitialLoading(false);
           notifyObservers();
