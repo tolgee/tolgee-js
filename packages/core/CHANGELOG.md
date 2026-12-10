@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [7.4.1](https://github.com/tolgee/tolgee-js/compare/v7.4.0...v7.4.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* let translation loads recover after a failed request ([#3558](https://github.com/tolgee/tolgee-js/issues/3558)) ([1dbe927](https://github.com/tolgee/tolgee-js/commit/1dbe9279dbb4f141948c780a09a69631171f4912)), closes [#3550](https://github.com/tolgee/tolgee-js/issues/3550) [#3550](https://github.com/tolgee/tolgee-js/issues/3550) [#3550](https://github.com/tolgee/tolgee-js/issues/3550) [#3550](https://github.com/tolgee/tolgee-js/issues/3550)
+
+
+
+
+
 # [7.4.0](https://github.com/tolgee/tolgee-js/compare/v7.3.1...v7.4.0) (2026-12-03)
 
 **Note:** Version bump only for package @tolgee/core
