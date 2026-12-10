@@ -182,6 +182,11 @@ export function Controller({ options }: StateServiceProps) {
     return cache.getTranslationFallback(namespaces, languages, key);
   }
 
+  function notifyObservers() {
+    fetchingObserver.notify();
+    loadingObserver.notify();
+  }
+
   function loadInitial() {
     const data = valueOrPromise(initializeLanguage(), () => {
       const missingDescriptors = getMissingDescriptors();
@@ -195,14 +200,15 @@ export function Controller({ options }: StateServiceProps) {
 
     if (isPromise(data)) {
       state.setInitialLoading(true);
-      fetchingObserver.notify();
-      loadingObserver.notify();
-      return Promise.resolve(data).then(() => {
-        state.setInitialLoading(false);
-        fetchingObserver.notify();
-        loadingObserver.notify();
-        events.onInitialLoaded.emit();
-      });
+      notifyObservers();
+      return Promise.resolve(data)
+        .finally(() => {
+          state.setInitialLoading(false);
+          notifyObservers();
+        })
+        .then(() => {
+          events.onInitialLoaded.emit();
+        });
     } else {
       events.onInitialLoaded.emit();
     }

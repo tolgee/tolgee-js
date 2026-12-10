@@ -16,7 +16,13 @@ export function EventEmitterCombined<E extends ListenerEvent<string, any>>(
     queue = [];
     // snapshot, so subscriptions changed by a handler don't affect this emit
     Array.from(handlers).forEach((handler) => {
-      handler(queueCopy);
+      // one broken listener must not break Tolgee or the other listeners
+      try {
+        handler(queueCopy);
+      } catch (error) {
+        // eslint-disable-next-line no-console
+        console.error(error);
+      }
     });
   }
 

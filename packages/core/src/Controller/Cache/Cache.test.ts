@@ -1,7 +1,8 @@
-import { ListenerEvent } from '../../types';
+import { ListenerEvent, TreeTranslationsData } from '../../types';
 import { EventEmitterInstance } from '../Events/EventEmitter';
 import { ValueObserver } from '../ValueObserver';
 import { Cache, CacheInstance } from './Cache';
+import { flushPromises, resolvablePromise } from '../../__test/testTools';
 
 describe('cache', () => {
   function createEventMock(): EventEmitterInstance<ListenerEvent<any, any>> {
@@ -66,6 +67,10 @@ describe('cache', () => {
       fetchingObserver,
       loadingObserver
     );
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
   it('fetches language with default namespace', async () => {
@@ -184,5 +189,212 @@ describe('cache', () => {
     await cache.loadRecords([{ language: 'en' }]);
     expect(onFetchingChange).toBeCalledTimes(4);
     expect(onLoadingChange).toBeCalledTimes(2);
+  });
+  it('retries failed requests and shares both failed and recovered flights', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const error = new Error('temporary failure');
+    const [recoveredPromise, resolveRecovered] =
+      resolvablePromise<TreeTranslationsData>();
+    mockedBackendGetRecord
+      .mockRejectedValueOnce(error)
+      .mockReturnValueOnce(recoveredPromise);
+
+    const first = cache.loadRecords([{ language: 'en' }], { noDev: true });
+    const duplicate = cache.loadRecords([{ language: 'en' }], { noDev: true });
+    await Promise.all([
+      expect(first).rejects.toThrow('Failed to fetch record'),
+      expect(duplicate).rejects.toThrow('Failed to fetch record'),
+    ]);
+    expect(mockedBackendGetRecord).toBeCalledTimes(1);
+    expect(cache.isFetching()).toBe(false);
+    expect(cache.isLoading('en')).toBe(false);
+    expect(onFetchingChange.mock.calls).toEqual([[true], [false]]);
+    expect(onLoadingChange.mock.calls).toEqual([[true], [false]]);
+
+    const retry = cache.loadRecords([{ language: 'en' }], { noDev: true });
+    const sharedRetry = cache.loadRecords([{ language: 'en' }], {
+      noDev: true,
+    });
+    expect(mockedBackendGetRecord).toBeCalledTimes(2);
+    expect(cache.isFetching()).toBe(true);
+    resolveRecovered({ greeting: 'Recovered' });
+    const [result, sharedResult] = await Promise.all([retry, sharedRetry]);
+    expect(result).toEqual(sharedResult);
+    expect(cache.getRecord({ language: 'en' })?.data).toEqual({
+      greeting: 'Recovered',
+    });
+    expect(cache.isFetching()).toBe(false);
+    expect(onFetchingChange.mock.calls).toEqual([
+      [true],
+      [false],
+      [true],
+      [false],
+    ]);
+  });
+
+  it('handles a static data loader that throws synchronously', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockedBackendGetRecord.mockReturnValue(undefined);
+    cache.addStaticData({
+      en: () => {
+        throw new Error('sync failure');
+      },
+    });
+    await expect(
+      cache.loadRecords([{ language: 'en' }], { noDev: true })
+    ).rejects.toThrow('Failed to fetch record');
+    expect(cache.isFetching()).toBe(false);
+  });
+
+  it('keeps a failed batch atomic while its other request is still pending', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const [pendingPromise, resolvePending] =
+      resolvablePromise<TreeTranslationsData>();
+    mockedBackendGetRecord
+      .mockReturnValueOnce(pendingPromise)
+      .mockRejectedValueOnce(new Error('temporary failure'))
+      .mockResolvedValue({ greeting: 'Recovered' });
+    const batch = cache.loadRecords([{ language: 'en' }, { language: 'de' }], {
+      noDev: true,
+    });
+    await expect(batch).rejects.toThrow('Failed to fetch record');
+    expect(cache.getRecord({ language: 'en' })).toBeUndefined();
+    expect(cache.getRecord({ language: 'de' })).toBeUndefined();
+    expect(cache.isFetching()).toBe(true);
+    expect(onFetchingChange.mock.calls).toEqual([[true]]);
+
+    await cache.loadRecords([{ language: 'de' }], { noDev: true });
+    expect(mockedBackendGetRecord).toBeCalledTimes(3);
+    expect(cache.isFetching()).toBe(true);
+    resolvePending({ greeting: 'Discarded batch result' });
+    await flushPromises();
+    expect(cache.isFetching()).toBe(false);
+    expect(cache.getRecord({ language: 'en' })).toBeUndefined();
+    expect(onFetchingChange.mock.calls).toEqual([[true], [false]]);
+    await cache.loadRecords([{ language: 'en' }], { noDev: true });
+    expect(mockedBackendGetRecord).toBeCalledTimes(4);
+    expect(cache.getRecord({ language: 'en' })?.data).toEqual({
+      greeting: 'Recovered',
+    });
+  });
+
+  it('applies a successful batch only after all records resolve', async () => {
+    const [firstPromise, resolveFirst] =
+      resolvablePromise<TreeTranslationsData>();
+    const [secondPromise, resolveSecond] =
+      resolvablePromise<TreeTranslationsData>();
+    mockedBackendGetRecord
+      .mockReturnValueOnce(firstPromise)
+      .mockReturnValueOnce(secondPromise);
+    const batch = cache.loadRecords([{ language: 'en' }, { language: 'de' }], {
+      noDev: true,
+    });
+    resolveFirst({ greeting: 'Hello' });
+    await firstPromise;
+    await Promise.resolve();
+    expect(cache.getAllRecords()).toEqual([]);
+    expect(cache.isFetching()).toBe(true);
+    resolveSecond({ greeting: 'Hallo' });
+    await batch;
+    expect(cache.getRecord({ language: 'en' })?.data.greeting).toBe('Hello');
+    expect(cache.getRecord({ language: 'de' })?.data.greeting).toBe('Hallo');
+    expect(cache.isFetching()).toBe(false);
+  });
+
+  it.each(['resolve', 'reject'] as const)(
+    'preserves the newer request when an invalidated flight settles via %s',
+    async (settlement) => {
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      const [stalePromise, resolveStale, rejectStale] =
+        resolvablePromise<TreeTranslationsData>();
+      const [currentPromise, resolveCurrent] =
+        resolvablePromise<TreeTranslationsData>();
+      mockedBackendGetRecord
+        .mockReturnValueOnce(stalePromise)
+        .mockReturnValueOnce(currentPromise);
+      const old = cache.loadRecords([{ language: 'en' }], { noDev: true });
+      const oldResult =
+        settlement === 'reject'
+          ? expect(old).rejects.toThrow('Failed to fetch record')
+          : expect(old).resolves.toBeDefined();
+      cache.invalidate();
+      const fresh = cache.loadRecords([{ language: 'en' }], { noDev: true });
+      if (settlement === 'reject') {
+        rejectStale(new Error('stale failure'));
+      } else {
+        resolveStale({ greeting: 'Stale' });
+      }
+      await oldResult;
+      expect(cache.isFetching()).toBe(true);
+      expect(cache.getRecord({ language: 'en' })).toBeUndefined();
+      const shared = cache.loadRecords([{ language: 'en' }], { noDev: true });
+      expect(mockedBackendGetRecord).toBeCalledTimes(2);
+      resolveCurrent({ greeting: 'Current' });
+      await Promise.all([fresh, shared]);
+      expect(cache.getRecord({ language: 'en' })?.data.greeting).toBe(
+        'Current'
+      );
+      expect(cache.isFetching()).toBe(false);
+      expect(onFetchingChange.mock.calls).toEqual([[true], [false]]);
+    }
+  );
+
+  it('applies a successful shared flight even when its original batch fails', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const [sharedPromise, resolveShared] =
+      resolvablePromise<TreeTranslationsData>();
+    const [failingPromise, , rejectFailing] =
+      resolvablePromise<TreeTranslationsData>();
+    mockedBackendGetRecord
+      .mockReturnValueOnce(sharedPromise)
+      .mockReturnValueOnce(failingPromise);
+    const batch = cache.loadRecords([{ language: 'en' }, { language: 'de' }], {
+      noDev: true,
+    });
+    const single = cache.loadRecords([{ language: 'en' }], { noDev: true });
+    const rejected = expect(batch).rejects.toThrow('Failed to fetch record');
+    rejectFailing(new Error('temporary failure'));
+    await rejected;
+    expect(cache.isFetching()).toBe(true);
+    resolveShared({ greeting: 'Hello' });
+    await single;
+    expect(mockedBackendGetRecord).toBeCalledTimes(2);
+    expect(cache.getRecord({ language: 'en' })?.data.greeting).toBe('Hello');
+    expect(cache.getRecord({ language: 'de' })).toBeUndefined();
+    expect(cache.isFetching()).toBe(false);
+  });
+
+  it('releases already fulfilled records in a failed batch without applying them', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const [failingPromise, , rejectFailing] =
+      resolvablePromise<TreeTranslationsData>();
+    cache.addStaticData({ cs: { greeting: 'Ahoj' } });
+    mockedBackendGetRecord
+      .mockResolvedValueOnce({ greeting: 'Discarded' })
+      .mockReturnValueOnce(failingPromise)
+      .mockResolvedValue({ greeting: 'Recovered' });
+    const batch = cache.loadRecords(
+      [{ language: 'cs' }, { language: 'en' }, { language: 'de' }],
+      { noDev: true, useCache: true }
+    );
+    const rejected = expect(batch).rejects.toThrow('Failed to fetch record');
+    await flushPromises();
+    expect(cache.getRecord({ language: 'en' })).toBeUndefined();
+    rejectFailing(new Error('temporary failure'));
+    await rejected;
+    expect(cache.isFetching()).toBe(false);
+    expect(cache.getRecord({ language: 'en' })).toBeUndefined();
+    expect(cache.getRecord({ language: 'cs' })?.data.greeting).toBe('Ahoj');
+    await cache.loadRecords([{ language: 'en' }, { language: 'de' }], {
+      noDev: true,
+      useCache: true,
+    });
+    expect(mockedBackendGetRecord).toBeCalledTimes(4);
+    expect(cache.getRecord({ language: 'en' })?.data.greeting).toBe(
+      'Recovered'
+    );
+    expect(cache.getRecord({ language: 'de' })?.data.greeting).toBe(
+      'Recovered'
+    );
   });
 });

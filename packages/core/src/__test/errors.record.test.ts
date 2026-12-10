@@ -124,4 +124,147 @@ describe('translation records', () => {
     expect(console.warn).toBeCalledTimes(0);
     expect(console.error).toBeCalledTimes(1);
   });
+  it('recovers a language after a transient static-data failure', async () => {
+    const loader = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('temporary failure'))
+      .mockResolvedValue({ greeting: 'Hallo' });
+    const tolgee = TolgeeCore().init({
+      language: 'en',
+      staticData: { en: { greeting: 'Hello' }, de: loader },
+    });
+    const fetching = jest.fn();
+    tolgee.on('fetching', fetching);
+    await tolgee.run();
+    await expect(tolgee.changeLanguage('de')).rejects.toThrow(RecordFetchError);
+    expect(tolgee.getLanguage()).toBe('en');
+    expect(tolgee.t('greeting')).toBe('Hello');
+    expect(tolgee.isFetching()).toBe(false);
+    await tolgee.changeLanguage('de');
+    expect(loader).toBeCalledTimes(2);
+    expect(tolgee.getLanguage()).toBe('de');
+    expect(tolgee.t('greeting')).toBe('Hallo');
+    expect(tolgee.isFetching()).toBe(false);
+    expect(fetching.mock.calls.map(([event]) => event.value)).toEqual([
+      true,
+      false,
+      true,
+      false,
+    ]);
+  });
+
+  it('starts a new fetch when an error listener retries', async () => {
+    const loader = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('temporary failure'))
+      .mockResolvedValue({ greeting: 'Hallo' });
+    const tolgee = TolgeeCore().init({
+      language: 'en',
+      staticData: { en: { greeting: 'Hello' }, de: loader },
+    });
+    await tolgee.run();
+    let retry: Promise<void> | undefined;
+    tolgee.on('error', () => {
+      retry ??= tolgee.changeLanguage('de');
+    });
+    await expect(tolgee.changeLanguage('de')).rejects.toThrow(RecordFetchError);
+    await retry;
+    expect(loader).toBeCalledTimes(2);
+    expect(tolgee.t('greeting')).toBe('Hallo');
+    expect(tolgee.isFetching()).toBe(false);
+  });
+
+  it('finishes loading after a failed initial load and can restart', async () => {
+    const loader = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('temporary failure'))
+      .mockResolvedValue({ greeting: 'Hallo' });
+    const tolgee = TolgeeCore().init({
+      language: 'de',
+      staticData: { de: loader },
+    });
+    const initialLoaded = jest.fn();
+    tolgee.on('initialLoad', initialLoaded);
+    await expect(tolgee.run()).rejects.toThrow(RecordFetchError);
+    expect(tolgee.isInitialLoading()).toBe(false);
+    expect(tolgee.isFetching()).toBe(false);
+    expect(initialLoaded).not.toBeCalled();
+    tolgee.stop();
+    await tolgee.run();
+    expect(loader).toBeCalledTimes(2);
+    expect(tolgee.t('greeting')).toBe('Hallo');
+    expect(tolgee.isInitialLoading()).toBe(false);
+    expect(tolgee.isFetching()).toBe(false);
+    expect(initialLoaded).toBeCalledTimes(1);
+  });
+  it.each(['resolve', 'reject'] as const)(
+    'logs a fetching listener error and still finishes a language change when the loader %s',
+    async (settlement) => {
+      const loader = jest.fn();
+      if (settlement === 'reject') {
+        loader.mockRejectedValueOnce(new Error('temporary failure'));
+      }
+      loader.mockResolvedValue({ greeting: 'Hallo' });
+      const tolgee = TolgeeCore().init({
+        language: 'en',
+        staticData: { en: { greeting: 'Hello' }, de: loader },
+      });
+      await tolgee.run();
+      const listenerError = new Error('fetching listener failure');
+      const listener = tolgee.on('fetching', () => {
+        throw listenerError;
+      });
+      const change = tolgee.changeLanguage('de');
+      if (settlement === 'reject') {
+        await expect(change).rejects.toThrow(RecordFetchError);
+        expect(tolgee.getLanguage()).toBe('en');
+      } else {
+        await change;
+        expect(tolgee.getLanguage()).toBe('de');
+      }
+      expect(console.error).toBeCalledWith(listenerError);
+      expect(tolgee.isFetching()).toBe(false);
+      listener.unsubscribe();
+      await tolgee.changeLanguage('de');
+      expect(tolgee.t('greeting')).toBe('Hallo');
+    }
+  );
+
+  it.each(['resolve', 'reject'] as const)(
+    'logs a fetching listener error and still finishes the initial load when the loader %s',
+    async (settlement) => {
+      const loader = jest.fn();
+      if (settlement === 'reject') {
+        loader.mockRejectedValue(new Error('backend failure'));
+      } else {
+        loader.mockResolvedValue({ greeting: 'Hello' });
+      }
+      const tolgee = TolgeeCore().init({
+        language: 'en',
+        staticData: { en: loader },
+      });
+      const loading = jest.fn();
+      const initialLoaded = jest.fn();
+      const listenerError = new Error('fetching listener failure');
+      tolgee.on('loading', loading);
+      tolgee.on('initialLoad', initialLoaded);
+      tolgee.on('fetching', () => {
+        throw listenerError;
+      });
+      if (settlement === 'reject') {
+        await expect(tolgee.run()).rejects.toThrow(RecordFetchError);
+        expect(initialLoaded).not.toBeCalled();
+      } else {
+        await tolgee.run();
+        expect(initialLoaded).toBeCalledTimes(1);
+      }
+      expect(console.error).toBeCalledWith(listenerError);
+      expect(tolgee.isInitialLoading()).toBe(false);
+      expect(tolgee.isFetching()).toBe(false);
+      expect(loading.mock.calls.map(([event]) => event.value)).toEqual([
+        true,
+        false,
+      ]);
+    }
+  );
 });
