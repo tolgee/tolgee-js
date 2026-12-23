@@ -19,10 +19,10 @@ export type TranslateParams<T = DefaultParamType> = {
 };
 
 export type TranslateOptions = {
-  ns?: NsType | null;
-  noWrap?: boolean;
-  orEmpty?: boolean;
-  language?: string;
+  ns?: NsType | null | undefined;
+  noWrap?: boolean | undefined;
+  orEmpty?: boolean | undefined;
+  language?: string | undefined;
 };
 
 export type TranslateProps<
@@ -30,8 +30,8 @@ export type TranslateProps<
   K extends string = TranslationKey,
 > = {
   key: K;
-  defaultValue?: string;
-  params?: TranslateParams<T>;
+  defaultValue?: string | undefined;
+  params?: TranslateParams<T> | undefined;
 } & TranslateOptions;
 
 export type TranslatePropsInternal = TranslateProps & {
