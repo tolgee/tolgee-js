@@ -14,6 +14,8 @@ export function getRootElement() {
   if (!shadowRoot) {
     outerElement.attachShadow({ mode: 'open' });
     shadowRoot = outerElement.shadowRoot;
+    // keep focus traps of the page's own modals from stealing focus from our UI
+    shadowRoot.addEventListener('focusin', (e) => e.stopPropagation());
   }
 
   let rootElement = shadowRoot.firstElementChild;
