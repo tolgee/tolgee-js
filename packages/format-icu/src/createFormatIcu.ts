@@ -14,7 +14,10 @@ export const createFormatIcu = (): FinalFormatterMiddleware => {
 
   function getLanguage(language: string) {
     if (!locales.get(language)) {
-      let localeCandidate: string = String(language).replace(/[^a-zA-Z]/g, '-');
+      let localeCandidate: string = String(language).replace(
+        /[^a-zA-Z0-9]/g,
+        '-'
+      );
       while (!isLocaleValid(localeCandidate)) {
         localeCandidate =
           localeCandidate.split('-').slice(0, -1).join('-') || 'en';
