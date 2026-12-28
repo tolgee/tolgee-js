@@ -2,7 +2,10 @@ import type { LanguageDetectorMiddleware, TolgeePlugin } from '@tolgee/core';
 import { throwIfSSR } from './tools/isSSR';
 
 export function detectLanguage(language: string, availableLanguages: string[]) {
-  const exactMatch = availableLanguages.find((l) => l === language);
+  const normalized = language.toLowerCase();
+  const exactMatch = availableLanguages.find(
+    (l) => l.toLowerCase() === normalized
+  );
   if (exactMatch) {
     return exactMatch;
   }
@@ -10,9 +13,9 @@ export function detectLanguage(language: string, availableLanguages: string[]) {
   const getTwoLetters = (fullTag: string) =>
     fullTag.replace(/^(.+?)(-.*)?$/, '$1');
 
-  const preferredTwoLetter = getTwoLetters(language);
+  const preferredTwoLetter = getTwoLetters(normalized);
   const twoLetterMatch = availableLanguages.find(
-    (l) => getTwoLetters(l) === preferredTwoLetter
+    (l) => getTwoLetters(l.toLowerCase()) === preferredTwoLetter
   );
   if (twoLetterMatch) {
     return twoLetterMatch;
