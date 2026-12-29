@@ -341,7 +341,7 @@ export function Plugins(
       let result =
         formattableTranslation ?? (orEmpty ? '' : translationMissingResult);
 
-      const language = getLanguage();
+      const language = props.language || getLanguage();
       const isFormatEnabled =
         formatEnabled || !instances.observer?.outputNotFormattable;
 

@@ -96,4 +96,26 @@ describe('plugins', () => {
     expect(tolgee.t({ key: 'hello' })).toEqual('hello|world');
     tolgee.stop();
   });
+
+  it('formats with the language passed to t', () => {
+    const appendLanguage = ({
+      translation,
+      language,
+    }: FormatterMiddlewareFormatParams) => `${translation}|${language}`;
+
+    const tolgee = TolgeeCore()
+      .use((tolgee, tools) => {
+        tools.addFormatter({ format: appendLanguage });
+        tools.setFinalFormatter({ format: appendLanguage });
+        return tolgee;
+      })
+      .init({
+        language: 'en',
+        staticData: { en: { hello: 'Hello' }, cs: { hello: 'Ahoj' } },
+      });
+
+    expect(tolgee.t('hello')).toEqual('Hello|en|en');
+    expect(tolgee.t('hello', { language: 'cs' })).toEqual('Ahoj|cs|cs');
+    expect(tolgee.t({ key: 'hello', language: 'cs' })).toEqual('Ahoj|cs|cs');
+  });
 });
